@@ -1,5 +1,8 @@
 let g:netrw_dirhistmax  =10
-let g:netrw_dirhistcnt =3
+let g:netrw_dirhistcnt =6
+let g:netrw_dirhist_6='/home/wyatt/dev/cpp/ppm2wav'
+let g:netrw_dirhist_5='/home/wyatt'
+let g:netrw_dirhist_4='/home/wyatt/dev/school/ceng242/CENG242_labs'
 let g:netrw_dirhist_3='/home/wyatt/vimfiles/.vim/UltiSnips'
 let g:netrw_dirhist_2='/home/wyatt/dev/cpp/raspi_audio'
 let g:netrw_dirhist_1='/home/wyatt/.config/awlbum'
