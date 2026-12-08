@@ -370,7 +370,19 @@ link_configs() {
 
 # --- Step 3: Sync Vim Plugins ---
 
-sync_plugin() {
+_emit_plugin_result() {
+    local level="$1"
+    local msg="$2"
+
+    case "$level" in
+        ok)   ok "$msg" ;;
+        warn) warn "$msg" ;;
+        dry)  dry_msg "$msg" ;;
+        *)    warn "$msg" ;;
+    esac
+}
+
+_sync_plugin_work() {
     local repo="$1"
     local dest="$2"
     local name
@@ -378,46 +390,136 @@ sync_plugin() {
 
     if is_dry_run; then
         if [[ -d "$dest/.git" ]]; then
-            dry_msg "Would update plugin $name"
+            printf 'dry\tWould check and update plugin %s\n' "$name"
         else
-            dry_msg "Would install plugin $name ($repo)"
+            printf 'dry\tWould install plugin %s (%s)\n' "$name" "$repo"
         fi
         return 0
     fi
 
     if [[ -d "$dest/.git" ]]; then
-        step "Updating $name..."
-        if ! git -C "$dest" pull --ff-only --quiet; then
-            warn "Failed to update $name"
+        local status_out
+        if ! status_out=$(git -C "$dest" status --porcelain 2>/dev/null); then
+            printf 'warn\tFailed to check git status for %s\n' "$name"
+            return 0
+        fi
+        if [[ -n "$status_out" ]]; then
+            printf 'warn\t%s has uncommitted local changes; skipping update\n' "$name"
+            return 0
+        fi
+
+        local pre_head pre_remote
+        if ! pre_head=$(git -C "$dest" rev-parse HEAD 2>/dev/null) || \
+           ! pre_remote=$(git -C "$dest" rev-parse '@{u}' 2>/dev/null); then
+            printf 'warn\t%s has no upstream tracking branch; skipping update\n' "$name"
+            return 0
+        fi
+
+        if [[ "$pre_head" != "$pre_remote" ]] && \
+           ! git -C "$dest" merge-base --is-ancestor "$pre_head" "$pre_remote" 2>/dev/null; then
+            printf 'warn\t%s has local commits; skipping update\n' "$name"
+            return 0
+        fi
+
+        if ! GIT_TERMINAL_PROMPT=0 git -C "$dest" fetch --depth=1 --no-tags --quiet 2>/dev/null; then
+            printf 'warn\tFailed to fetch updates for %s\n' "$name"
+            return 0
+        fi
+
+        local local_rev remote_rev
+        local_rev=$(git -C "$dest" rev-parse HEAD 2>/dev/null)
+        remote_rev=$(git -C "$dest" rev-parse '@{u}' 2>/dev/null)
+
+        if [[ "$local_rev" == "$remote_rev" ]]; then
+            printf 'ok\t%s is up to date\n' "$name"
+            return 0
+        fi
+
+        if git -C "$dest" reset --hard '@{u}' --quiet 2>/dev/null; then
+            printf 'ok\tUpdated %s\n' "$name"
+        else
+            printf 'warn\tFailed to update %s\n' "$name"
         fi
     else
-        step "Installing $name..."
         mkdir -p "$(dirname "$dest")"
-        if ! git clone --depth 1 --quiet "$repo" "$dest"; then
-            warn "Failed to install $name"
+        if GIT_TERMINAL_PROMPT=0 git clone --depth 1 --quiet "$repo" "$dest" 2>/dev/null; then
+            printf 'ok\tInstalled %s\n' "$name"
+        else
+            printf 'warn\tFailed to install %s\n' "$name"
         fi
     fi
+}
+
+sync_plugin() {
+    local repo="$1"
+    local dest="$2"
+    local result level msg
+
+    result=$(_sync_plugin_work "$repo" "$dest")
+    IFS=$'\t' read -r level msg <<< "$result"
+    _emit_plugin_result "$level" "$msg"
 }
 
 sync_plugins() {
     local PACK_DIR="$HOME/.vim/pack/plugins/start"
     local VENDOR_DIR="$HOME/.vim/pack/vendor/start"
+    local -a plugins=(
+        "https://github.com/lambdalisue/vim-fern|$PACK_DIR/fern"
+        "https://github.com/junegunn/fzf.git|$PACK_DIR/fzf"
+        "https://github.com/junegunn/fzf.vim.git|$PACK_DIR/fzf.vim"
+        "https://github.com/dense-analysis/ale.git|$PACK_DIR/ale"
+        "https://github.com/lifepillar/vim-solarized8.git|$VENDOR_DIR/solarized8"
+        "https://github.com/lambdalisue/vim-nerdfont|$PACK_DIR/nerdfont.vim"
+        "https://github.com/lambdalisue/vim-fern-renderer-nerdfont|$PACK_DIR/fern-renderer-nerdfont.vim"
+        "https://github.com/preservim/nerdcommenter.git|$VENDOR_DIR/nerdcommenter"
+        "https://github.com/ap/vim-buftabline.git|$PACK_DIR/vim-buftabline"
+        "https://github.com/tpope/vim-surround.git|$PACK_DIR/vim-surround"
+        "https://github.com/tmsvg/pear-tree.git|$PACK_DIR/pear-tree"
+        "https://github.com/airblade/vim-gitgutter.git|$PACK_DIR/vim-gitgutter"
+        "https://github.com/itchyny/lightline.vim|$PACK_DIR/lightline.vim"
+        "https://github.com/lervag/vimtex|$PACK_DIR/vimtex"
+        "https://github.com/SirVer/ultisnips|$PACK_DIR/ultisnips"
+    )
 
-    sync_plugin "https://github.com/lambdalisue/vim-fern" "$PACK_DIR/fern"
-    sync_plugin "https://github.com/junegunn/fzf.git" "$PACK_DIR/fzf"
-    sync_plugin "https://github.com/junegunn/fzf.vim.git" "$PACK_DIR/fzf.vim"
-    sync_plugin "https://github.com/dense-analysis/ale.git" "$PACK_DIR/ale"
-    sync_plugin "https://github.com/lifepillar/vim-solarized8.git" "$VENDOR_DIR/solarized8"
-    sync_plugin "https://github.com/lambdalisue/vim-nerdfont" "$PACK_DIR/nerdfont.vim"
-    sync_plugin "https://github.com/lambdalisue/vim-fern-renderer-nerdfont" "$PACK_DIR/fern-renderer-nerdfont.vim"
-    sync_plugin "https://github.com/preservim/nerdcommenter.git" "$VENDOR_DIR/nerdcommenter"
-    sync_plugin "https://github.com/ap/vim-buftabline.git" "$PACK_DIR/vim-buftabline"
-    sync_plugin "https://github.com/tpope/vim-surround.git" "$PACK_DIR/vim-surround"
-    sync_plugin "https://github.com/tmsvg/pear-tree.git" "$PACK_DIR/pear-tree"
-    sync_plugin "https://github.com/airblade/vim-gitgutter.git" "$PACK_DIR/vim-gitgutter"
-    sync_plugin "https://github.com/itchyny/lightline.vim" "$PACK_DIR/lightline.vim"
-    sync_plugin "https://github.com/lervag/vimtex" "$PACK_DIR/vimtex"
-    sync_plugin "https://github.com/SirVer/ultisnips" "$PACK_DIR/ultisnips"
+    if is_dry_run; then
+        local entry repo dest
+        for entry in "${plugins[@]}"; do
+            IFS='|' read -r repo dest <<< "$entry"
+            sync_plugin "$repo" "$dest"
+        done
+        return 0
+    fi
+
+    step "Syncing Vim plugins..."
+
+    local tmp_dir
+    if ! tmp_dir=$(mktemp -d); then
+        error "Failed to create temporary directory for plugin sync."
+        return 1
+    fi
+
+    local -a pids=() names=()
+    local i=0 entry repo dest
+    for entry in "${plugins[@]}"; do
+        IFS='|' read -r repo dest <<< "$entry"
+        names+=("$(basename "$dest")")
+        (_sync_plugin_work "$repo" "$dest" > "$tmp_dir/$i") </dev/null &
+        pids+=("$!")
+        i=$((i + 1))
+    done
+
+    local level msg
+    for i in "${!pids[@]}"; do
+        wait "${pids[$i]}" || true
+        if [[ -s "$tmp_dir/$i" ]]; then
+            IFS=$'\t' read -r level msg < "$tmp_dir/$i"
+            _emit_plugin_result "$level" "$msg"
+        else
+            warn "Failed to sync ${names[$i]}"
+        fi
+    done
+
+    rm -rf "$tmp_dir"
 }
 
 # --- Main ---
